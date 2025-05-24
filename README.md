@@ -57,16 +57,39 @@ Crabfull is a powerful desktop application built with Rust, using the `eframe` a
 ## Usage
 1. **Build and Run**
    ```bash
+   # Run with default options (log.txt file and 1M line buffer)
    cargo run --release
+
+   # Run with custom log file
+   cargo run --release -- mylog.log
+
+   # Run with custom buffer size (500K lines)
+   cargo run --release -- --buffer-size 500000 mylog.log
+
+   # Display help
+   cargo run --release -- --help
    ```
-   This will launch the Crabfull log viewer window.
 
 2. **Log File**
-   - The application reads from `log.txt` in the project root
-   - If `log.txt` does not exist, it will be created automatically
-   - Any new lines appended to `log.txt` will appear in the viewer in near real-time
+   - By default, the application reads from `log.txt` in the current directory
+   - You can specify a different log file as a command line argument
+   - If the specified log file does not exist, it will be created automatically
+   - Any new lines appended to the log file will appear in the viewer in near real-time
 
-3. **Basic Controls**
+3. **Command Line Options**
+   ```
+   Usage: crabfull [OPTIONS] [LOG_FILE]
+
+   Arguments:
+     [LOG_FILE]  Path to the log file to monitor [default: log.txt]
+
+   Options:
+     -b, --buffer-size <SIZE>  Number of lines to keep in memory [default: 1000000]
+     -h, --help               Print help
+     -V, --version            Print version
+   ```
+
+4. **Basic Controls**
    - Use the search box to find text in logs
    - Toggle "Regex" for pattern matching
    - Navigate between matches with ⬆⬇ buttons
@@ -74,7 +97,7 @@ Crabfull is a powerful desktop application built with Rust, using the `eframe` a
    - Enter a line number to jump to specific location
    - Click "Pause Reading" to temporarily stop updating
 
-4. **Customizing**
+5. **Customizing**
    - To view a different log file, modify the `log_path` variable in `src/main.rs`
 
 ## Dependencies

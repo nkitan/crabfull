@@ -6,6 +6,20 @@ use std::thread;
 use std::time::Duration;
 use std::collections::VecDeque;
 use regex::Regex;
+use clap::Parser;
+
+/// Streaming log viewer with real-time search capabilities
+#[derive(Parser)]
+#[command(author, version, about)]
+struct Args {
+    /// Path to the log file to monitor
+    #[arg(default_value = "log.txt")]
+    log_file: String,
+
+    /// Number of lines to keep in memory buffer
+    #[arg(short, long, default_value = "1000000")]
+    buffer_size: usize,
+}
 
 #[derive(Default)]
 struct SearchState {
@@ -16,17 +30,25 @@ struct SearchState {
 }
 
 impl SearchState {
-    fn update_search(&mut self, new_query: String, use_regex: bool) {
+    fn update_search(&mut self, new_query: String, use_regex: bool) -> Option<String> {
         self.query = new_query;
         self.regex = if self.query.is_empty() {
             None
         } else if use_regex {
-            Regex::new(&self.query).ok()
+            match Regex::new(&self.query) {
+                Ok(re) => Some(re),
+                Err(e) => {
+                    self.query = String::new();
+                    return Some(format!("Invalid regex: {}", e));
+                }
+            }
         } else {
-            Regex::new(&regex::escape(&self.query)).ok()
+            // This should never fail as we're escaping the pattern
+            Some(Regex::new(&regex::escape(&self.query)).expect("Failed to create literal regex"))
         };
         self.matches.clear();
         self.current_match = None;
+        None
     }
     
     fn matches_pattern(&self, text: &str) -> bool {
@@ -115,7 +137,9 @@ impl App for LogViewerApp {
                 
                 // Update search when query changes or regex mode toggles
                 if search_response.changed() || regex_response.clicked() {
-                    self.search.update_search(self.search.query.clone(), self.use_regex);
+                    if let Some(error) = self.search.update_search(self.search.query.clone(), self.use_regex) {
+                        ui.label(egui::RichText::new(error).color(egui::Color32::from_rgb(255, 100, 100)));
+                    }
                 }
 
                 if !self.search.query.is_empty() {
@@ -173,12 +197,30 @@ impl App for LogViewerApp {
                     let small_btn_size = egui::vec2(80.0, 28.0);
                     
                     // File reading control
-                    let mut is_paused = *self.paused.lock().unwrap();
+                    let mut pause_state_changed = false;
+                    let current_pause_state = match self.paused.lock() {
+                        Ok(guard) => *guard,
+                        Err(_) => {
+                            ui.label(egui::RichText::new("Warning: Pause control unavailable")
+                                .color(egui::Color32::from_rgb(255, 100, 100)));
+                            false
+                        }
+                    };
+                    
                     if ui.add_sized(btn_size, egui::Button::new(
-                        if is_paused { "▶ Resume Reading" } else { "⏸ Pause Reading" }
+                        if current_pause_state { "▶ Resume Reading" } else { "⏸ Pause Reading" }
                     )).clicked() {
-                        is_paused = !is_paused;
-                        *self.paused.lock().unwrap() = is_paused;
+                        // Update the state with proper error handling
+                        match self.paused.lock() {
+                            Ok(mut state) => {
+                                *state = !current_pause_state;
+                                pause_state_changed = true;
+                            }
+                            Err(_) => {
+                                ui.label(egui::RichText::new("Error: Could not update pause state")
+                                    .color(egui::Color32::from_rgb(255, 100, 100)));
+                            }
+                        }
                     }
 
                     ui.add_space(8.0);
@@ -205,14 +247,24 @@ impl App for LogViewerApp {
                                     if line_num > 0 && line_num <= total_lines {
                                         self.scroll_offset = ((line_num - 1) as f32) / max_scroll.max(1) as f32;
                                         self.jump_to_line.clear();
+                                    } else {
+                                        ui.label(egui::RichText::new(format!("Line number must be between 1 and {}", total_lines))
+                                            .color(egui::Color32::from_rgb(255, 100, 100)));
                                     }
+                                } else {
+                                    ui.label(egui::RichText::new("Invalid line number")
+                                        .color(egui::Color32::from_rgb(255, 100, 100)));
                                 }
                             }
                             
                             // Bottom jump button
                             if ui.add_sized(egui::vec2(80.0, 24.0), egui::Button::new("Bottom")).clicked() {
-                                self.autoscroll = false;
+                                self.autoscroll = true;
                                 self.scroll_offset = 1.0;
+                                // Unpause when clicking Bottom to ensure we see new content
+                                if let Ok(mut state) = self.paused.lock() {
+                                    *state = false;
+                                }
                             }
 
                             ui.add_space(8.0);
@@ -250,7 +302,7 @@ impl App for LogViewerApp {
                     });
 
                     ui.add_space(16.0);
-                    if is_paused {
+                    if current_pause_state {
                         ui.label("File reading paused");
                     }
                 });
@@ -379,41 +431,82 @@ impl App for LogViewerApp {
 }
 
 fn main() -> eframe::Result<()> {
-    // Configure buffer size (adjust as needed)
-    const BUFFER_CAPACITY: usize = 1000000; // Keep last 1,000,000 bytes in memory
+    let args = Args::parse();
     
-    let log_buffer = Arc::new(Mutex::new(CircularLogBuffer::new(BUFFER_CAPACITY)));
+    let log_buffer = Arc::new(Mutex::new(CircularLogBuffer::new(args.buffer_size)));
     let log_buffer_clone = log_buffer.clone();
-    let log_path = "log.txt".to_string();
+    let log_path = args.log_file.clone();
     let paused = Arc::new(Mutex::new(false));
     let paused_clone = paused.clone();
 
     thread::spawn(move || {
-        let file = File::open(&log_path).unwrap_or_else(|_| File::create(&log_path).unwrap());
-        let mut reader = BufReader::new(file);
-        let mut line = String::new();
+        let mut retry_delay = Duration::from_secs(1);
         
         loop {
-            // Check if paused
-            if *paused_clone.lock().unwrap() {
-                thread::sleep(Duration::from_millis(100));
-                continue;
-            }
+            // Try to open or create the file
+            let file = match File::open(&log_path) {
+                Ok(f) => f,
+                Err(e) => match e.kind() {
+                    std::io::ErrorKind::NotFound => {
+                        match File::create(&log_path) {
+                            Ok(f) => f,
+                            Err(e) => {
+                                eprintln!("Error creating log file {}: {}", log_path, e);
+                                thread::sleep(retry_delay);
+                                retry_delay = retry_delay.mul_f32(1.5).min(Duration::from_secs(30));
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {
+                        eprintln!("Error opening log file {}: {}", log_path, e);
+                        thread::sleep(retry_delay);
+                        retry_delay = retry_delay.mul_f32(1.5).min(Duration::from_secs(30));
+                        continue;
+                    }
+                },
+            };
+            
+            retry_delay = Duration::from_secs(1); // Reset retry delay on successful open
+            let mut reader = BufReader::new(file);
+            let mut line = String::new();
 
-            match reader.read_line(&mut line) {
-                Ok(0) => {
-                    thread::sleep(Duration::from_millis(10));
-                    continue;
-                }
-                Ok(_) => {
-                    if !line.is_empty() {
-                        let mut buffer = log_buffer_clone.lock().unwrap();
-                        buffer.push(line.trim().to_string());
-                        line.clear();
+            loop {
+                // Check if paused, with shorter sleep duration when paused
+                match paused_clone.lock() {
+                    Ok(guard) => {
+                        if *guard {
+                            drop(guard);  // Release the lock before sleeping
+                            thread::sleep(Duration::from_millis(50));
+                            continue;
+                        }
+                    }
+                    Err(_) => {
+                        eprintln!("Warning: Paused state lock is poisoned, assuming unpaused");
                     }
                 }
-                Err(_) => {
-                    thread::sleep(Duration::from_millis(10));
+
+                match reader.read_line(&mut line) {
+                    Ok(0) => {
+                        thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Ok(_) => {
+                        if !line.is_empty() {
+                            // Safe pattern for mutex lock
+                            if let Ok(mut buffer) = log_buffer_clone.lock() {
+                                buffer.push(line.trim().to_string());
+                            } else {
+                                eprintln!("Warning: Buffer lock is poisoned, some data may be lost");
+                            }
+                            line.clear();
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Error reading from log file: {}", e);
+                        thread::sleep(Duration::from_millis(100));
+                        break; // Break inner loop to try reopening the file
+                    }
                 }
             }
         }
