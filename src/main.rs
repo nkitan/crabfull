@@ -60,7 +60,7 @@ impl SearchState {
     }
     
     fn matches_pattern(&self, text: &str) -> bool {
-        self.regex.as_ref().map_or(false, |re| re.is_match(text))
+        self.regex.as_ref().is_some_and(|re| re.is_match(text))
     }
 }
 
@@ -175,7 +175,7 @@ impl App for LogViewerApp {
                     egui::Button::new("×")
                 );
                 if clear_btn.clicked() || 
-                   (self.search.query.len() > 0 && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+                   (!self.search.query.is_empty() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
                     self.search.query.clear();
                     if let Some(error) = self.search.update_search(String::new(), self.use_regex) {
                         ui.label(egui::RichText::new(error).color(egui::Color32::from_rgb(255, 100, 100)));
@@ -373,7 +373,7 @@ impl App for LogViewerApp {
                                     // Up button
                                     if ui.add_sized(small_btn_size, egui::Button::new(format!("⬆ {}", label))).clicked() {
                                         self.autoscroll = false;
-                                        let current = self.target_line.unwrap_or_else(|| (self.scroll_offset * max_scroll as f32) as usize);
+                                        let current = self.target_line.unwrap_or((self.scroll_offset * max_scroll as f32) as usize);
                                         let new_pos = current.saturating_sub(amount);
                                         self.target_line = Some(new_pos);
                                         self.scroll_offset = new_pos as f32 / max_scroll.max(1) as f32;
@@ -381,7 +381,7 @@ impl App for LogViewerApp {
                                     // Down button
                                     if ui.add_sized(small_btn_size, egui::Button::new(format!("⬇ {}", label))).clicked() {
                                         self.autoscroll = false;
-                                        let current = self.target_line.unwrap_or_else(|| (self.scroll_offset * max_scroll as f32) as usize);
+                                        let current = self.target_line.unwrap_or((self.scroll_offset * max_scroll as f32) as usize);
                                         let new_pos = (current + amount).min(max_scroll);
                                         self.target_line = Some(new_pos);
                                         self.scroll_offset = new_pos as f32 / max_scroll.max(1) as f32;
@@ -562,7 +562,7 @@ impl App for LogViewerApp {
                         // Update scroll position based on input
                     if scroll_delta != 0.0 {
                         let line_delta = scroll_delta / text_height;
-                        let target = self.target_line.unwrap_or_else(|| (self.scroll_offset * max_scroll as f32) as usize);
+                        let target = self.target_line.unwrap_or((self.scroll_offset * max_scroll as f32) as usize);
                         let new_target = (target as f32 - line_delta) as usize;
                         self.target_line = Some(new_target);
                         // Update scroll_offset to match the target for other UI elements
@@ -674,7 +674,7 @@ fn main() -> eframe::Result<()> {
         search: SearchState::default(),
         use_regex: false,
         autoscroll: true,
-        paused: paused,
+        paused,
         jump_to_line: String::new(),
     };
 

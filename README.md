@@ -98,21 +98,31 @@ Crabfull is a powerful desktop application built with Rust, using the `eframe` a
    - Click "Pause Reading" to temporarily stop updating
 
 5. **Customizing**
-   - To view a different log file, modify the `log_path` variable in `src/main.rs`
+   - To view a different log file, pass it as the `LOG_FILE` argument (`crabfull mylog.log`)
 
 ## Dependencies
 - [eframe](https://crates.io/crates/eframe) - egui framework
 - [egui](https://crates.io/crates/egui) - Immediate mode GUI
-- [notify](https://crates.io/crates/notify) - File system notifications
 - [regex](https://crates.io/crates/regex) - Regular expression support
+- [clap](https://crates.io/crates/clap) - Command-line argument parsing
 
 ## Project Structure
 - `src/main.rs` — Main application logic and UI
 - `log.txt` — The log file being monitored
 - `Cargo.toml` — Project manifest and dependencies
 
+## Development
+
+```bash
+cargo test     # Unit tests (currently none; verifies the build)
+cargo clippy   # Lint
+cargo run -- --help   # Show CLI options
+bash -n scripts/generate_test_log.sh   # Syntax-check the sample-log generator
+```
+
 ## License
-MIT or Apache-2.0 (see [Rust licensing](https://www.rust-lang.org/policies/licenses))
+
+MIT — see [LICENSE](LICENSE).
 
 ---
 
