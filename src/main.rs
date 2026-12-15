@@ -284,7 +284,6 @@ impl App for LogViewerApp {
                     let small_btn_size = egui::vec2(80.0, 28.0);
                     
                     // File reading control
-                    let mut pause_state_changed = false;
                     let current_pause_state = match self.paused.lock() {
                         Ok(guard) => *guard,
                         Err(_) => {
@@ -301,7 +300,6 @@ impl App for LogViewerApp {
                         match self.paused.lock() {
                             Ok(mut state) => {
                                 *state = !current_pause_state;
-                                pause_state_changed = true;
                             }
                             Err(_) => {
                                 ui.label(egui::RichText::new("Error: Could not update pause state")

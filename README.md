@@ -85,6 +85,8 @@ Crabfull is a powerful desktop application built with Rust, using the `eframe` a
 
    Options:
      -b, --buffer-size <SIZE>  Number of lines to keep in memory [default: 1000000]
+         --idle-sleep <MS>     Sleep (ms) when no new content [default: 10]
+         --error-sleep <MS>    Sleep (ms) after a read error [default: 100]
      -h, --help               Print help
      -V, --version            Print version
    ```
